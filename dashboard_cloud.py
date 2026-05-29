@@ -350,17 +350,53 @@ def make_gauge(value, target, label="", color=ACCENT):
     fig.update_layout(height=220, margin=dict(t=40, b=10, l=30, r=30), paper_bgcolor="rgba(0,0,0,0)")
     return fig
 
-def pace_chart(daily_actual, daily_target, days_labels):
+def pace_chart(daily_actual, daily_target, days_labels, days_in_month=None, target_total=None):
     cum_actual = np.round(np.cumsum(daily_actual), 0)
     cum_target = np.round(np.cumsum(daily_target), 0)
+
+    # Build full-month target line if we have month info
+    if days_in_month and target_total and days_in_month > len(days_labels):
+        full_labels = [str(d) for d in range(1, days_in_month + 1)]
+        full_target = np.round(np.cumsum([target_total / days_in_month] * days_in_month), 0)
+    else:
+        full_labels = days_labels
+        full_target = cum_target
+
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=days_labels, y=cum_target, mode="lines", name="Target Pace",
+    # Full-month target pace (light, full width)
+    fig.add_trace(go.Scatter(x=full_labels, y=full_target, mode="lines", name="Target Pace",
                              line=dict(color="#dfe6e9", width=2, dash="dash"),
                              hovertemplate="Target Pace : €%{y:,.0f}<extra></extra>"))
+    # Actual cumulative revenue
     fig.add_trace(go.Scatter(x=days_labels, y=cum_actual, mode="lines+markers", name="Actual",
                              line=dict(color=COMPANY_RED, width=3), fill="tonexty",
                              fillcolor="rgba(163,23,23,0.05)",
                              hovertemplate="Actual : €%{y:,.0f}<extra></extra>"))
+
+    # Projection to end of month
+    if days_in_month and len(cum_actual) >= 2 and days_in_month > len(days_labels):
+        current_total = cum_actual[-1]
+        days_elapsed = len(daily_actual)
+        daily_avg = current_total / days_elapsed
+        remaining_days = days_in_month - days_elapsed
+        proj_labels = [days_labels[-1]] + [str(d) for d in range(days_elapsed + 1, days_in_month + 1)]
+        proj_values = [float(current_total)] + [round(current_total + daily_avg * i, 0) for i in range(1, remaining_days + 1)]
+        projected_eom = proj_values[-1]
+        fig.add_trace(go.Scatter(
+            x=proj_labels, y=proj_values, mode="lines", name="Projected",
+            line=dict(color=COMPANY_RED, width=2, dash="dot"),
+            hovertemplate="Projected : €%{y:,.0f}<extra></extra>",
+        ))
+        # End-of-month marker
+        fig.add_trace(go.Scatter(
+            x=[proj_labels[-1]], y=[projected_eom], mode="markers+text", name="EOM Forecast",
+            marker=dict(size=12, color=COMPANY_RED, symbol="diamond"),
+            text=[f"€{projected_eom:,.0f}"], textposition="top center",
+            textfont=dict(size=11, color=COMPANY_RED, weight="bold"),
+            hovertemplate="End of Month Forecast : €%{y:,.0f}<extra></extra>",
+            showlegend=False,
+        ))
+
     fig.update_layout(template=PLOTLY_TEMPLATE, height=350, margin=dict(t=20, b=30),
                       yaxis=dict(tickprefix=EURO, tickformat=",.0f"),
                       legend=dict(x=0.02, y=0.98), hovermode="x unified")
@@ -525,7 +561,7 @@ def main():
     st.sidebar.markdown("---")
 
     # ── Data source: file upload (primary) or URL / local file (fallback) ──
-    st.sidebar.subheader("📂 Load Data")
+    st.sidebar.subheader("Load Data")
     uploaded_file = st.sidebar.file_uploader(
         "Upload Excel file",
         type=["xlsm", "xlsx"],
@@ -574,15 +610,15 @@ def main():
         monthly_targets = {m: 25000.0 for m in range(1, 13)}
     years = sorted(data["Year"].unique())
 
-    st.sidebar.subheader("📅 Time Parameters")
+    st.sidebar.subheader("Time Parameters")
     analysis_year = st.sidebar.selectbox("Analysis Year", years, index=len(years) - 1)
     reference_date = st.sidebar.date_input("Reference Date", value=data["Belegdatum"].max().date())
 
-    st.sidebar.subheader("🔄 Rolling Analysis (LXM)")
+    st.sidebar.subheader("Rolling Analysis (LXM)")
     roll_months = st.sidebar.slider("Lookback Months", 1, 12, 3)
     cutoff_day = st.sidebar.number_input("Cutoff Day of Month", 1, 31, 20)
 
-    st.sidebar.subheader("🔍 Filters")
+    st.sidebar.subheader("Filters")
     all_cats = sorted(data["Category EN"].unique())
     sel_cats = st.sidebar.multiselect("Categories", all_cats, default=all_cats)
     all_cust = sorted(data["Customization"].unique())
@@ -595,32 +631,32 @@ def main():
     ytd = filt_ytd(f, reference_date)
     py_ytd = filt_ytd_py(f, reference_date)
 
-    page = st.sidebar.radio("📄 Page", [
-        "🏠 Executive Summary",
-        "📅 Weekly Report",
-        f"📊 L{roll_months}M vs YTD",
-        "📈 Monthly Trends",
-        "🎨 Customization Mix",
-        "📦 Category Deep Dive",
-        "👥 Customer Intelligence",
-        "📆 Calendar Analysis",
+    page = st.sidebar.radio("Page", [
+        "Executive Summary",
+        "Weekly Report",
+        f"L{roll_months}M vs YTD",
+        "Monthly Trends",
+        "Customization Mix",
+        "Category Deep Dive",
+        "Customer Intelligence",
+        "Calendar Analysis",
     ])
 
-    if page == "🏠 Executive Summary":
+    if page == "Executive Summary":
         page_executive(f, lxm, py_lxm, ytd, py_ytd, reference_date, analysis_year, monthly_targets, lxm_s, lxm_e, roll_months)
-    elif page == "📅 Weekly Report":
+    elif page == "Weekly Report":
         page_weekly(f, analysis_year, reference_date, monthly_targets, roll_months, cutoff_day)
-    elif page.startswith("📊"):
+    elif page.startswith("L") and "vs YTD" in page:
         page_lxm(f, lxm, py_lxm, ytd, py_ytd, reference_date, lxm_s, lxm_e, roll_months, cutoff_day)
-    elif page == "📈 Monthly Trends":
+    elif page == "Monthly Trends":
         page_monthly(f, analysis_year, years)
-    elif page == "🎨 Customization Mix":
+    elif page == "Customization Mix":
         page_customization(f, lxm, py_lxm, ytd, py_ytd, reference_date, analysis_year, roll_months, lxm_s, lxm_e)
-    elif page == "📦 Category Deep Dive":
+    elif page == "Category Deep Dive":
         page_category(f, lxm, py_lxm, ytd, py_ytd, reference_date, analysis_year, roll_months, lxm_s, lxm_e)
-    elif page == "👥 Customer Intelligence":
+    elif page == "Customer Intelligence":
         page_customer(f, lxm, py_lxm, ytd, py_ytd, reference_date, analysis_year, roll_months)
-    elif page == "📆 Calendar Analysis":
+    elif page == "Calendar Analysis":
         page_calendar(f, analysis_year, years, monthly_targets)
 
 
@@ -692,7 +728,8 @@ def page_executive(f, lxm, py_lxm, ytd, py_ytd, ref_date, year, monthly_targets,
         daily_vals = [daily.get(d, 0) for d in range(1, days_elapsed + 1)]
         daily_tgt = [target / days_in_m] * days_elapsed
         st.plotly_chart(pace_chart(daily_vals, daily_tgt,
-                                   [str(d) for d in range(1, days_elapsed + 1)]), use_container_width=True)
+                                   [str(d) for d in range(1, days_elapsed + 1)],
+                                   days_in_month=days_in_m, target_total=target), use_container_width=True)
 
     st.markdown("---")
 
@@ -738,11 +775,21 @@ def page_executive(f, lxm, py_lxm, ytd, py_ytd, ref_date, year, monthly_targets,
 
     st.markdown("---")
 
-    # ── Sequential Revenue Chart (Jan 2024 onwards) ──
+    # ── Sequential Revenue Chart ──
     st.header("Revenue Timeline — Monthly Sequence")
-    st.caption("All monthly revenue from Jan 2024 in a single timeline · Each year coloured differently · Semester markers · Overall trend")
 
-    seq_data = f[f["Belegdatum"] >= pd.Timestamp("2024-01-01")].copy()
+    # Year selector — user picks which years to include
+    available_years = sorted(f["Belegdatum"].dt.year.dropna().unique())
+    default_years = [y for y in available_years if y >= 2024]
+    if not default_years:
+        default_years = available_years[-3:] if len(available_years) >= 3 else available_years
+    selected_years = st.multiselect("Years to display", available_years, default=default_years, key="seq_years")
+
+    if not selected_years:
+        styled_info("Select at least one year above.")
+        return
+    start_ts = pd.Timestamp(f"{min(selected_years)}-01-01")
+    seq_data = f[(f["Belegdatum"] >= start_ts) & (f["Belegdatum"].dt.year.isin(selected_years))].copy()
     if len(seq_data) > 0:
         seq_data["YM"] = seq_data["Belegdatum"].dt.to_period("M")
         seq_monthly = seq_data.groupby("YM")["Umsatz Corrected"].sum().sort_index().reset_index()
@@ -1007,7 +1054,8 @@ def page_weekly(f, year, ref_date, monthly_targets, roll_months, cutoff_day):
         daily_vals = [daily_mtd.get(d, 0) for d in range(1, days_elapsed + 1)]
         daily_tgt = [target / days_in_m] * days_elapsed
         st.plotly_chart(pace_chart(daily_vals, daily_tgt,
-                                   [str(d) for d in range(1, days_elapsed + 1)]), use_container_width=True)
+                                   [str(d) for d in range(1, days_elapsed + 1)],
+                                   days_in_month=days_in_m, target_total=target), use_container_width=True)
 
     # Monthly recap: weekly progression
     st.subheader(f"{month_name} Weekly Progression")
